@@ -1,0 +1,25 @@
+services:
+  api:
+    build: .
+    environment:
+      LOCAL_MODE: "true"
+      APP_ENV: development
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  worker:
+    build: .
+    environment:
+      LOCAL_MODE: "true"
+      APP_ENV: development
+      LOG_LEVEL: INFO
+    command: ["python", "-m", "worker.main"]
+    depends_on:
+      - api
+
+# Note: in LOCAL_MODE the queue and store are in-memory and per-process.
+# This compose file is for trying out the API surface; for end-to-end
+# in-AWS testing, both services should point at real SQS/DynamoDB via
+# SQS_QUEUE_URL and DYNAMODB_TABLE.
