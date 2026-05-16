@@ -1,6 +1,6 @@
 # distributed-job-queue-system
 
-A small distributed backend that accepts jobs through an HTTP API, queues them, processes them in a separate worker, and stores results. The point is to show how a queue-based system splits the request path from the work, handles retries and idempotency, and maps cleanly to AWS (SQS + DynamoDB + CloudWatch) without losing the ability to run end-to-end on a laptop.
+A small distributed backend that accepts jobs through an HTTP API, queues them, processes them in a separate worker, and stores results. I built it to make the request/worker split concrete: the API can return quickly, the worker can retry safely, and the same interfaces can run locally or against AWS services like SQS, DynamoDB, and CloudWatch.
 
 [![ci](https://github.com/gabrielchangamire-arch/distributed-job-queue-system/actions/workflows/ci.yml/badge.svg)](https://github.com/gabrielchangamire-arch/distributed-job-queue-system/actions/workflows/ci.yml)
 
@@ -51,6 +51,8 @@ Three layers:
 - Real boto3 paths against [moto](https://github.com/getmoto/moto) – `test_sqs_dynamodb.py` proves the SQS and DynamoDB clients work without mocking the SDK itself.
 
 19 tests, runs in under 15 seconds.
+
+For the failure/retry testing notes, see [`docs/RELIABILITY_TEST_NOTES.md`](docs/RELIABILITY_TEST_NOTES.md).
 
 ## API examples
 
@@ -109,7 +111,7 @@ worker/
   runner.py            poll loop with retry/idempotency logic
   main.py              `python -m worker.main` entry
 tests/                 pytest, in-memory + moto
-docs/aws-architecture.md   diagram, table layout, retry flow, ops playbook
+docs/                  architecture notes + reliability test notes
 iam/                   per-service least-privilege policies
 scripts/               run-api.sh, run-worker.sh, submit-job.sh
 ```
@@ -118,7 +120,7 @@ scripts/               run-api.sh, run-worker.sh, submit-job.sh
 
 API writes the new job to DynamoDB, sends a tiny `{"job_id": ...}` message to SQS, returns 202. Worker long-polls SQS, looks up the job in DynamoDB, runs the handler, writes the result back, deletes the message. On failure it increments `retry_count`, re-enqueues (or marks `failed` if it's hit `max_retries`), and lets SQS's dead-letter queue catch anything that loops forever. Both services log to CloudWatch and emit a few custom metrics (`JobsSubmitted`, `JobsCompleted`, `JobsFailedTerminal`, `JobLatencyMs`). Full diagram and ops playbook in [`docs/aws-architecture.md`](docs/aws-architecture.md).
 
-## AWS Skills Demonstrated
+## AWS pieces in the project
 
 - **SQS** – producer/consumer with at-least-once delivery, visibility timeout, DLQ-ready.
 - **DynamoDB** – partition-key design (UUID job ids), GSI for idempotency lookups, JSON payload columns.
@@ -148,6 +150,6 @@ API writes the new job to DynamoDB, sends a tiny `{"job_id": ...}` message to SQ
 ## What I learned
 
 - The right abstraction layer for AWS code is a small interface plus two implementations, not a wrapper that tries to mirror every SDK call. Keeps the production code clean and the tests fast.
-- moto is dramatically better than mocking boto3 by hand. The real boto3 client paths get exercised, so you catch errors like wrong key schemas or missing `IndexName` parameters that a hand-mock would silently let through.
+- moto worked better than hand-mocking boto3. The real boto3 client paths get exercised, so you catch errors like wrong key schemas or missing `IndexName` parameters that a hand-mock would silently let through.
 - Idempotency is easy to write and easy to forget. Writing the test before the route saved me from a subtle bug where I was sending to SQS even on the replay path.
 - Retry logic belongs in one function. I tried scattering it across the worker and the store; it became impossible to follow. One method, clear branches.
